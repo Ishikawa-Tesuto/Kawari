@@ -89,7 +89,7 @@ if [[ ! -f "$STAGE/.studio-ready" ]] || [[ "$(cat "$STAGE/.studio-ready")" != "$
   printf '%s\n' "$PATCH_ID" > "$STAGE/.studio-ready"
 fi
 # Updating our controls does not require rebuilding the SDK staging directory.
-cp -- "$ROOT/native/"studio_controls.{cpp,hpp} "$ROOT/native/"studio_broadcast.{cpp,hpp} "$ROOT/native/studio_render_size.hpp" "$ROOT/native/studio_background.hpp" "$ROOT/native/studio_parameters.hpp" "$ROOT/native/studio_parameter_socket.hpp" "$ROOT/native/studio_ui_layout.hpp" "$ROOT/native/studio_ui.hpp" "$ROOT/native/studio_ui.cpp" "$ROOT/native/studio_ui_theme.hpp" "$ROOT/native/studio_ui_preferences.hpp" "$ROOT/native/studio_physics.hpp" "$ROOT/native/studio_physics_settings.hpp" "$ROOT/native/studio_animations.hpp" "$ROOT/native/studio_items.hpp" "$ROOT/native/studio_items_image.cpp" "$ROOT/native/studio_items_vk.hpp" "$ROOT/native/studio_items_vk.cpp" "$STAGE/Samples/Vulkan/Demo/proj.linux.cmake/src/"
+cp -- "$ROOT/native/"studio_controls.{cpp,hpp} "$ROOT/native/"studio_broadcast.{cpp,hpp} "$ROOT/native/studio_render_size.hpp" "$ROOT/native/studio_background.hpp" "$ROOT/native/studio_parameters.hpp" "$ROOT/native/studio_parameter_socket.hpp" "$ROOT/native/studio_ui_layout.hpp" "$ROOT/native/studio_ui.hpp" "$ROOT/native/studio_ui.cpp" "$ROOT/native/studio_ui_theme.hpp" "$ROOT/native/studio_ui_preferences.hpp" "$ROOT/native/studio_physics.hpp" "$ROOT/native/studio_physics_settings.hpp" "$ROOT/native/studio_animations.hpp" "$ROOT/native/studio_items.hpp" "$ROOT/native/studio_item_attachment.hpp" "$ROOT/native/studio_items_image.cpp" "$ROOT/native/studio_items_vk.hpp" "$ROOT/native/studio_items_vk.cpp" "$STAGE/Samples/Vulkan/Demo/proj.linux.cmake/src/"
 NATIVE_SRC="$STAGE/Samples/Vulkan/Demo/proj.linux.cmake/src"
 cp -- "$ROOT/native/"studio_app_icon.{cpp,hpp} "$NATIVE_SRC/"
 python3 "$ROOT/scripts/embed-app-icon.py" "$ROOT/assets/icons" "$NATIVE_SRC/studio_app_icon_data.hpp"
@@ -101,7 +101,6 @@ cmake -S "$STAGE/Samples/Vulkan/Demo/proj.linux.cmake" -B "$ROOT/build/native" -
   -DSTUDIO_IMGUI_ROOT="$IMGUI_ROOT" -DSTUDIO_FUNNEL_BUILD="$FUNNEL_BUILD" -DSTUDIO_FUNNEL_INCLUDE="$FUNNEL_INCLUDE" \
   -DCMAKE_BUILD_TYPE=Release -DCSM_MINIMUM_DEMO=OFF -DGLFW_BUILD_WAYLAND=ON -DGLFW_BUILD_X11=ON
 cmake --build "$ROOT/build/native" --parallel "${JOBS:-4}"
-(cd "$ROOT" && cargo build --locked --release)
 "$ROOT/scripts/build-core.sh"
 [[ -x "$ROOT/build/native/bin/Demo/Demo" ]] || { echo 'Expected native viewer not found' >&2; exit 1; }
 [[ "$(bash "$ROOT/scripts/source-id.sh")" == "$SOURCE_ID" ]] || { echo 'Sources changed during build. Rebuild.' >&2; exit 1; }

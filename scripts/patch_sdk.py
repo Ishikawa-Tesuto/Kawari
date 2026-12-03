@@ -36,6 +36,7 @@ def guard_preview_submit(text):
     # Keep the declaration in outer scope for the later preview composition.
     opening = (f'{indent}VkCommandBuffer commandBuffer = VK_NULL_HANDLE;\n'
                f'{indent}if (!studio::background_frame()) {{\n'
+               f'{indent}    studio::FramePhaseTimer previewTime(studio::FramePhase::Preview);\n'
                f'{indent}    commandBuffer = vkManager->BeginSingleTimeCommands();\n'
                f'{indent}    ChangeBeginLayout(commandBuffer);')
     return (text[:b.start()] + opening + text[b.end():m.end()] +
@@ -312,19 +313,36 @@ void LAppModel::SetupModel(ICubismModelSetting* setting)""", 'parameter updater 
     # P0.2b: optional PipeWire output using the very same Cubism device/queue.
     view = files[src / 'LAppView.cpp']
     view = rep(view, '#include "studio_controls.hpp"', '#include "studio_controls.hpp"\n#include "studio_broadcast.hpp"\n#include "studio_items_vk.hpp"', 'broadcast view include')
-    view = rep(view, '    live2DManager->OnUpdate();', '''    live2DManager->OnUpdate();
+    view = rep(view, '    live2DManager->OnUpdate();', '''    studio::items::begin_mesh_frame();
+    {
+        studio::FramePhaseTimer modelTime(studio::FramePhase::Model);
+        live2DManager->OnUpdate();
+    }
     if (_renderTarget == SelectTarget_ModelFrameBuffer && live2DManager->GetModelNum() > 0)
     {
         LAppModel* model = live2DManager->GetModel(0);
         if (model && model->GetModel() && model->GetRenderBuffer().IsValid())
         {
             const auto& target = model->GetRenderBuffer();
-            studio::items::render(target.GetTextureImage(), vkManager->GetImageFormat(), target.GetBufferWidth(), target.GetBufferHeight());
+            {
+                studio::FramePhaseTimer itemTime(studio::FramePhase::Items);
+                studio::items::render(target.GetTextureImage(), vkManager->GetImageFormat(), target.GetBufferWidth(), target.GetBufferHeight());
+            }
+            studio::FramePhaseTimer exportTime(studio::FramePhase::PipeWire);
             studio::broadcast_frame(target.GetTextureImage(), vkManager->GetImageFormat(),
                                     target.GetBufferWidth(), target.GetBufferHeight());
         }
     }''', 'broadcast model texture')
     files[src / 'LAppView.cpp'] = view
+    model = files[src / 'LAppModel.cpp']
+    model = rep(model, '#include "studio_controls.hpp"', '#include "studio_controls.hpp"\n#include "studio_items_vk.hpp"', 'ArtMesh capture include')
+    model = rep(model, '    matrix.MultiplyByMatrix(_modelMatrix);', '''    matrix.MultiplyByMatrix(_modelMatrix);
+    if (_renderBuffer.IsValid()) {
+        studio::items::capture_mesh_frame(*_model, matrix.GetArray(),
+            _renderBuffer.GetBufferWidth(), _renderBuffer.GetBufferHeight());
+    }''', 'ArtMesh capture projection')
+    model = rep(model, 'LAppModel::~LAppModel()\n{', 'LAppModel::~LAppModel()\n{\n    studio::items::forget_mesh_model(_model);', 'ArtMesh capture release')
+    files[src / 'LAppModel.cpp'] = model
     vm = files[src / 'VulkanManager.cpp']
     vm = rep(vm, '#include "VulkanManager.hpp"', '#include "VulkanManager.hpp"\n#include "studio_broadcast.hpp"\n#include "studio_items_vk.hpp"\n#include <vector>\n#include <cstdlib>\n#include <cstdio>\n#include <cstring>', 'broadcast device include')
     vm = rep(vm, '    return indices.IsComplete() && swapChainAdequate && supportedFeatures.samplerAnisotropy;', '    return indices.IsComplete() && swapChainAdequate && supportedFeatures.samplerAnisotropy && (!studio::broadcast_requested() || studio::broadcast_extensions(device));', 'broadcast device suitability')
@@ -420,7 +438,7 @@ endif()
     view = files[src / 'LAppView.cpp']
     view = rep(view, '#include "studio_render_size.hpp"', '#include "studio_render_size.hpp"\n#include "studio_background.hpp"', 'background view include')
     view = guard_preview_submit(view)
-    view = rep(view, '    if (_renderTarget == SelectTarget_ModelFrameBuffer && _renderSprite)', '    if (studio::background_frame()) return;\n    if (_renderTarget == SelectTarget_ModelFrameBuffer && _renderSprite)', 'background skip preview composite')
+    view = rep(view, '    if (_renderTarget == SelectTarget_ModelFrameBuffer && _renderSprite)', '    if (studio::background_frame()) return;\n    studio::FramePhaseTimer previewTime(studio::FramePhase::Preview);\n    if (_renderTarget == SelectTarget_ModelFrameBuffer && _renderSprite)', 'background skip preview composite')
     view = rep(view, 'void LAppView::PostModelDraw(LAppModel &refModel)\n{', 'void LAppView::PostModelDraw(LAppModel &refModel)\n{\n    if (studio::background_frame()) return;', 'background avoid restoring WSI target')
     files[src / 'LAppView.cpp'] = view
     vm = files[src / 'VulkanManager.cpp']
@@ -471,16 +489,23 @@ endif()
             glfwGetFramebufferSize(_window,&fbw,&fbh);
             bool preview=studio::can_preview(noPreview,
                 glfwGetWindowAttrib(_window,GLFW_VISIBLE)==GLFW_TRUE,
-                glfwGetWindowAttrib(_window,GLFW_ICONIFIED)==GLFW_TRUE,fbw,fbh);
-            if (preview && vk->GetIsWindowSizeChanged()) {
-                RecreateSwapchain();
-                preview = !vk->GetIsWindowSizeChanged();
+                glfwGetWindowAttrib(_window,GLFW_ICONIFIED)==GLFW_TRUE,fbw,fbh,
+                glfwGetWindowAttrib(_window,GLFW_FOCUSED)==GLFW_TRUE,studio::pause_unfocused_preview());
+            if (preview) {
+                studio::FramePhaseTimer acquireTime(studio::FramePhase::Acquire);
+                if (vk->GetIsWindowSizeChanged()) {
+                    RecreateSwapchain();
+                    preview = !vk->GetIsWindowSizeChanged();
+                }
+                // A timeout/out-of-date acquire leaves no image to present.
+                if (preview) preview=vk->UpdateDrawFrame();
             }
-            // A timeout/out-of-date acquire leaves no image to present.
-            if (preview) preview=vk->UpdateDrawFrame();
             studio::set_background_frame(!preview);
             _view->Render();
-            if (preview) vk->PostDraw();
+            if (preview) {
+                studio::FramePhaseTimer presentTime(studio::FramePhase::Preview);
+                vk->PostDraw();
+            }
             studio::pace_frame();
             continue;
         }
@@ -493,6 +518,7 @@ endif()
     view = rep(view, '#include "studio_background.hpp"', '#include "studio_background.hpp"\n#include "studio_ui.hpp"', 'workspace include')
     view = rep(view, '    VkCommandBuffer commandBuffer = VK_NULL_HANDLE;', """    bool workspace = false;
     if (!studio::background_frame()) {
+        studio::FramePhaseTimer uiTime(studio::FramePhase::Preview);
         auto* model = live2DManager->GetModelNum() > 0 ? live2DManager->GetModel(0) : nullptr;
         workspace = studio::ui_begin(LAppDelegate::GetInstance()->GetWindow(),
             vkManager->GetStudioInstance(), vkManager->GetPhysicalDevice(), vkManager->GetDevice(),
@@ -518,7 +544,7 @@ endif()
     files[src / 'LAppView.cpp'] = view
     delegate = files[src / 'LAppDelegate.cpp']
     delegate = rep(delegate, '#include "studio_background.hpp"', '#include "studio_background.hpp"\n#include "studio_ui.hpp"\n#include "studio_ui_layout.hpp"', 'workspace lifecycle include')
-    delegate = rep(delegate, 'void LAppDelegate::Release()\n{', 'void LAppDelegate::Release()\n{\n    studio::ui_shutdown();', 'workspace teardown before device')
+    delegate = rep(delegate, 'void LAppDelegate::Release()\n{', 'void LAppDelegate::Release()\n{\n    studio::camera_save();\n    studio::ui_shutdown();', 'workspace teardown before device')
     files[src / 'LAppDelegate.cpp'] = delegate
     h = files[src / 'VulkanManager.hpp']
     h = rep(h, '    bool UpdateDrawFrame();', '    bool UpdateDrawFrame();\n    VkInstance GetStudioInstance() const { return _instance; }', 'workspace instance accessor')
@@ -746,7 +772,7 @@ void LAppModel::StudioReleaseTexturesExcept(LAppModel* keep)
     # Validate all anchors before writing any files.
     for p, contents in files.items():
         p.write_text(contents, encoding='utf-8')
-    for name in ('studio_controls.hpp', 'studio_controls.cpp', 'studio_broadcast.hpp', 'studio_broadcast.cpp', 'studio_render_size.hpp', 'studio_background.hpp', 'studio_parameters.hpp', 'studio_parameter_socket.hpp', 'studio_ui_layout.hpp', 'studio_ui.hpp', 'studio_ui.cpp', 'studio_ui_theme.hpp', 'studio_ui_preferences.hpp', 'studio_physics_settings.hpp', 'studio_physics.hpp', 'studio_animations.hpp', 'studio_items.hpp', 'studio_items_image.cpp', 'studio_items_vk.hpp', 'studio_items_vk.cpp', 'studio_app_icon.hpp', 'studio_app_icon.cpp'):
+    for name in ('studio_controls.hpp', 'studio_controls.cpp', 'studio_broadcast.hpp', 'studio_broadcast.cpp', 'studio_render_size.hpp', 'studio_background.hpp', 'studio_parameters.hpp', 'studio_parameter_socket.hpp', 'studio_ui_layout.hpp', 'studio_ui.hpp', 'studio_ui.cpp', 'studio_ui_theme.hpp', 'studio_ui_preferences.hpp', 'studio_physics_settings.hpp', 'studio_physics.hpp', 'studio_animations.hpp', 'studio_items.hpp', 'studio_item_attachment.hpp', 'studio_items_image.cpp', 'studio_items_vk.hpp', 'studio_items_vk.cpp', 'studio_app_icon.hpp', 'studio_app_icon.cpp'):
         shutil.copyfile(native / name, src / name)
     print('[studio] SDK hooks applied')
 

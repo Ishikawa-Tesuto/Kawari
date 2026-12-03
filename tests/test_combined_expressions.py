@@ -47,12 +47,94 @@ int main(){
             p=Path(d);(p/'test.cpp').write_text(code)
             subprocess.run(['c++','-std=c++11','-Wall','-Wextra','-Werror','-I',str(ROOT/'native'),str(p/'test.cpp'),'-o',str(p/'test')],check=True)
             subprocess.run([str(p/'test')],check=True)
+    def test_model_position_transitions(self):
+        code=r'''
+#include "studio_parameters.hpp"
+#include <cassert>
+using namespace studio::parameters;
+int main(){
+    Runtime runtime;
+    runtime.reset({{"Smile",0,1,0}});
+    PositionMotion motion;
+    ModelView view;
+    const auto time=Clock::now();
+    const auto later=time+std::chrono::milliseconds(200);
+    auto near=[](float a,float b){assert(std::abs(a-b)<.001f);};
+    auto start=[&](PositionSource source){
+        const auto request=runtime.take_position_request();
+        assert(request.position&&request.source==source);
+        motion.start(request.position.target(view.scale),request.position.speed,request.source);
+    };
+
+    assert(runtime.ingest("expr on position-only 0 0 position P 0.6 0.8 1",time));
+    start(PositionSource::Expression);
+    assert(!runtime.take_position_request().position);
+    motion.advance(.1f,view);
+    near(view.x,.06f);near(view.y,.08f);
+
+    assert(runtime.ingest("expr on2 timed 500 200 500 Smile O 1 position P 0.66 0.08 2",time));
+    assert(runtime.ingest("expr off timed",later));
+    start(PositionSource::Expression);
+    motion.advance(.1f,view);
+    near(view.x,.26f);near(view.y,.08f);
+    for(int i=0;i<50;++i)motion.advance(.01f,view);
+    assert(!motion.active);
+    near(view.x,.66f);near(view.y,.08f);
+    assert(!runtime.take_position_request().position);
+
+    assert(runtime.ingest("expr on obs-position 0 0 position V 0.4 -0.1 1 2",later));
+    const ModelView initial=view;
+    start(PositionSource::Obs);
+    const float travel=view_distance(initial,motion.goal);
+    motion.advance(travel*.1f,view);
+    near(view.x,initial.x+(.4f-initial.x)*.1f);
+    near(view.scale,std::pow(2.f,.1f));
+    for(int i=0;i<200;++i)motion.advance(.01f,view);
+    assert(!motion.active);
+    near(view.x,.4f);near(view.y,-.1f);near(view.scale,2.f);
+    assert(!runtime.take_position_request().position);
+
+    assert(runtime.ingest("expr on obs-position 0 0 position P 0 0 1",later));
+    runtime.cancel_position_request(PositionSource::Obs);
+    assert(!runtime.take_position_request().position);
+    assert(runtime.ingest("expr on pose 0 0 Smile O 1 asset-aB12cD I 1 position P 0.2 0.4 1",time));
+    runtime.cancel_position_request(PositionSource::Obs);
+    start(PositionSource::Expression);
+    for(int i=0;i<100;++i)motion.advance(.01f,view);
+    assert(!motion.active);
+    near(view.scale,2.f);
+    assert(runtime.item_visibility("asset-aB12cD",false,time)==1.f);
+    float smile=0;
+    runtime.apply(time,0,[&](size_t){return smile;},[&](size_t,float value){smile=value;});
+    assert(smile==1.f);
+
+    assert(runtime.ingest("expr on editor-preview 0 500 position P 0.5 0.6 1",time));
+    start(PositionSource::Preview);
+    assert(runtime.position_preview_active(later));
+    assert(runtime.ingest("expr on editor-preview 0 500 position P 0.5 0.6 1",time));
+    assert(!runtime.take_position_request().position);
+    assert(runtime.ingest("expr on editor-preview 0 500 position P 0.6 0.6 1",time));
+    start(PositionSource::Preview);
+    runtime.clear_expression_preview();
+    assert(!runtime.position_preview_active(later));
+
+    assert(!runtime.ingest("expr on bad 0 0 position V 0 0 1 0",time));
+    assert(!runtime.ingest("expr on bad 0 0 position V 0 0 1 6",time));
+    assert(!runtime.ingest("expr on bad 0 0 position P 0 0 0",time));
+    assert(!runtime.ingest("expr on bad 0 0 position P 10001 0 1",time));
+    assert(!runtime.ingest("expr on obs-position 0 0 Smile O 1 position P 0 0 1",time));
+}
+'''
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d);(p/'test.cpp').write_text(code)
+            subprocess.run(['c++','-std=c++11','-Wall','-Wextra','-Werror','-I',str(ROOT/'native'),str(p/'test.cpp'),'-o',str(p/'test')],check=True)
+            subprocess.run([str(p/'test')],check=True)
     def test_protocol_and_compositor(self):
         api=(ROOT/'api-rust/src/main.rs').read_text()
         editor=(ROOT/'api-rust/src/expression_editor.rs').read_text()
         ui=(ROOT/'native/studio_ui.cpp').read_text()
         vk=(ROOT/'native/studio_items_vk.cpp').read_text()
-        self.assertIn('for(id,show)in &a.items',api)
+        self.assertIn('format!(" {id} I {}"',api)
         self.assertIn('"KawariItems":items',editor)
         self.assertIn('if(type=="I")',ui)
         self.assertIn('Unchanged\\0Show\\0Hide\\0',ui)

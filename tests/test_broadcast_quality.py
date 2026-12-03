@@ -9,7 +9,7 @@ SOURCE=(ROOT/'native/studio_broadcast.cpp').read_text()
 class BroadcastQuality(unittest.TestCase):
     def test_actual_aspect_fit_cpp(self):
         # Compile the actual geometry routine without requiring Vulkan headers.
-        a=SOURCE.index('struct Fit {'); b=SOURCE.index('void stats()',a)
+        a=SOURCE.index('struct Fit {'); b=SOURCE.index('struct FrameIntervals',a)
         program='#include <algorithm>\n#include <cstdint>\n#include <cassert>\n'+SOURCE[a:b]+'''
 int main() {
     auto a=aspect_fit(1920,1080,1920,1080); assert(a.w==1920 && a.h==1080 && a.x==0 && a.y==0);
@@ -24,6 +24,41 @@ int main() {
         with tempfile.TemporaryDirectory() as t:
             p=pathlib.Path(t); (p/'test.cpp').write_text(program)
             subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror',str(p/'test.cpp'),'-o',str(p/'test')],check=True)
+            subprocess.run([str(p/'test')],check=True)
+    def test_queued_frame_intervals_cpp(self):
+        a=SOURCE.index('struct FrameIntervals {')
+        b=SOURCE.index('FrameIntervals intervals;',a)
+        program=r'''
+#include <algorithm>
+#include <cassert>
+#include <chrono>
+#include <vector>
+using Clock = std::chrono::steady_clock;
+'''+SOURCE[a:b]+r'''
+int main() {
+    FrameIntervals sample;
+    auto now=Clock::time_point{}+std::chrono::seconds(1);
+    sample.record(now);
+    assert(sample.milliseconds.empty());
+    for(int i=100; i>0; --i) {
+        now+=std::chrono::milliseconds(i);
+        sample.record(now);
+    }
+    std::sort(sample.milliseconds.begin(),sample.milliseconds.end());
+    assert(sample.percentile(50)==50.);
+    assert(sample.percentile(95)==95.);
+    assert(sample.percentile(99)==99.);
+
+    // The gap since the last accepted frame still counts across reporting windows.
+    sample.milliseconds.clear();
+    sample.record(now+std::chrono::milliseconds(200));
+    assert(sample.milliseconds.size()==1);
+    assert(sample.percentile(99)==200.);
+}
+'''
+        with tempfile.TemporaryDirectory() as t:
+            p=pathlib.Path(t); (p/'test.cpp').write_text(program)
+            subprocess.run(['c++','-std=c++11','-Wall','-Wextra','-Werror',str(p/'test.cpp'),'-o',str(p/'test')],check=True)
             subprocess.run([str(p/'test')],check=True)
     def test_no_srgb_blit(self):
         calls=[line for line in SOURCE.splitlines() if 'vkCmdBlitImage(' in line]

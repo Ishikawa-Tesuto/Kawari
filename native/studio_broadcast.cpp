@@ -13,6 +13,8 @@ bool broadcast_requested() {
 }
 #ifdef STUDIO_WITH_FUNNEL
 }
+#include "studio_background.hpp"
+#include "studio_controls.hpp"
 #include <funnel-vk.h>
 namespace studio {
 namespace {
@@ -114,10 +116,42 @@ Fit aspect_fit(uint32_t w,uint32_t h,uint32_t dw,uint32_t dh) {
     else fit_w=std::max(1u,static_cast<uint32_t>(uint64_t(w)*dh/h));
     return {fit_w,fit_h,(dw-fit_w)/2,(dh-fit_h)/2};
 }
+struct FrameIntervals {
+    Clock::time_point last_queued{};
+    std::vector<double> milliseconds;
+
+    void record(Clock::time_point now) {
+        if (last_queued != Clock::time_point{}) {
+            milliseconds.push_back(std::chrono::duration<double, std::milli>(now-last_queued).count());
+        }
+        last_queued = now;
+    }
+
+    // Nearest-rank percentile of the sorted, nonempty window.
+    double percentile(size_t percent) const {
+        return milliseconds[(milliseconds.size()*percent+99)/100-1];
+    }
+};
+FrameIntervals intervals;
+
 void stats() {
+    const bool enabled = performance_stats_enabled();
+    if (!enabled) {
+        intervals.last_queued = {};
+        intervals.milliseconds.clear();
+    }
     const auto now=Clock::now();
     if (now-report >= std::chrono::seconds(5)) {
-        std::fprintf(stderr,"[broadcast] %u queued / %u no buffer / %u dropped (last %.1f s)\n",sent,skipped,dropped,std::chrono::duration<double>(now-report).count());
+        const double seconds = std::chrono::duration<double>(now-report).count();
+        std::fprintf(stderr,"[broadcast] %u queued / %u no buffer / %u dropped (last %.1f s)\n",sent,skipped,dropped,seconds);
+        if (enabled && !intervals.milliseconds.empty()) {
+            std::sort(intervals.milliseconds.begin(), intervals.milliseconds.end());
+            std::fprintf(stderr,
+                "[perf-broadcast] queued intervals ms | p50 %.2f | p95 %.2f | p99 %.2f | max %.2f | %zu samples\n",
+                intervals.percentile(50), intervals.percentile(95), intervals.percentile(99),
+                intervals.milliseconds.back(), intervals.milliseconds.size());
+            intervals.milliseconds.clear();
+        }
         sent=skipped=dropped=0; report=now;
     }
 }
@@ -140,7 +174,7 @@ void broadcast_init(VkInstance instance, VkPhysicalDevice physical, VkDevice dev
     dev=device; gpu=physical; queue=q; family=qfamily;
     out_w=setting("STUDIO_BROADCAST_WIDTH",1920,320,7680);
     out_h=setting("STUDIO_BROADCAST_HEIGHT",1080,320,7680);
-    out_fps=setting("STUDIO_BROADCAST_FPS",60,1,144);
+    out_fps=broadcast_target_fps();
     VkFormatProperties props{};
     vkGetPhysicalDeviceFormatProperties(gpu,VK_FORMAT_B8G8R8A8_UNORM,&props);
     if (!(props.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT)) fatal("source BLIT_SRC",-1);
@@ -258,7 +292,13 @@ void broadcast_frame(VkImage source,VkFormat format,uint32_t w,uint32_t h) {
     // P0.2b deliberately serializes this extra GPU pass. No host pixel readback.
     vkcheck(vkQueueWaitIdle(queue),"wait broadcast commands");
     ret=funnel_stream_enqueue(stream,buf);
-    check(ret,"enqueue"); if (ret==1) ++sent; else ++dropped;
+    check(ret,"enqueue");
+    if (ret==1) {
+        ++sent;
+        if (performance_stats_enabled()) intervals.record(Clock::now());
+    } else {
+        ++dropped;
+    }
 }
 void broadcast_shutdown() {
     if (!dev) return;
@@ -267,6 +307,9 @@ void broadcast_shutdown() {
     if (ctx) funnel_shutdown(ctx);
     destroy_resize_image();
     if (pool) vkDestroyCommandPool(dev,pool,nullptr);
+    intervals.last_queued = {};
+    intervals.milliseconds.clear();
+    sent=skipped=dropped=0;
     started=false; stream=nullptr; ctx=nullptr; pool=VK_NULL_HANDLE; dev=VK_NULL_HANDLE;
 }
 #else

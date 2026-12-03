@@ -1,6 +1,7 @@
 #pragma once
 #include <Model/CubismModel.hpp>
 #include <GLFW/glfw3.h>
+#include <chrono>
 #include "studio_parameters.hpp"
 
 namespace studio {
@@ -9,8 +10,19 @@ void update_controls(Live2D::Cubism::Framework::CubismModel* model, GLFWwindow* 
 void reset_controls();
 void apply_manual_overrides(Live2D::Cubism::Framework::CubismModel* model);
 void pace_frame();
-void apply_live_broadcast_settings(int fps,bool show_stats);
+void apply_live_broadcast_settings(int fps,bool show_stats,bool pause_preview);
 void begin_frame();
+bool performance_stats_enabled();
+enum class FramePhase { Acquire, Model, Items, PipeWire, Preview, Count };
+class FramePhaseTimer {
+    FramePhase phase;
+    std::chrono::steady_clock::time_point start;
+public:
+    explicit FramePhaseTimer(FramePhase phase);
+    ~FramePhaseTimer();
+    FramePhaseTimer(const FramePhaseTimer&)=delete;
+    FramePhaseTimer& operator=(const FramePhaseTimer&)=delete;
+};
 }
 
 namespace studio {
@@ -25,6 +37,7 @@ void camera_pan(float x,float y);
 void camera_scroll(float delta,float x,float y);
 void camera_advance(float seconds);
 void camera_reset();
+void camera_save();
 void cycle_background();
 bool demo_visible();
 bool offscreen();
@@ -49,7 +62,7 @@ void expression_preview_clear();
 
 namespace studio {
 // All model-switch state belongs to the renderer thread.
-struct ModelSelection { std::string original,runtime,mapping; bool editable=false; };
+struct ModelSelection { std::string original,runtime,mapping,view; bool editable=false; };
 bool hot_switch_enabled();
 bool take_model_selection(ModelSelection& selection);
 void commit_model_selection(const ModelSelection& selection);
