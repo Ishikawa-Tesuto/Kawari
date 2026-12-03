@@ -16,9 +16,10 @@ done
 
 SDK="${CUBISM_SDK_ROOT:-$ROOT/vendor/cubism-sdk}"
 SDK="$(realpath -e -- "$SDK")" || { echo 'Set CUBISM_SDK_ROOT to the unpacked Cubism 5 SDK for Native R5.' >&2; exit 1; }
-tools=(cargo cmake ninja python3 glslc git)
-if [[ "$WITH_BROADCAST" == 1 ]]; then tools+=(meson pkg-config); fi
+tools=(cargo cmake ninja python3 glslc git pkg-config)
+if [[ "$WITH_BROADCAST" == 1 ]]; then tools+=(meson); fi
 for tool in "${tools[@]}"; do command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }; done
+pkg-config --exists gio-2.0 || { echo 'Missing GIO development files (Arch package: glib2).' >&2; exit 1; }
 for f in Core/lib/linux/x86_64/libLive2DCubismCore.a Core/include/Live2DCubismCore.h Samples/Vulkan/Demo/proj.linux.cmake/CMakeLists.txt Framework/CMakeLists.txt; do
   [[ -f "$SDK/$f" ]] || { echo "Incomplete SDK: $f" >&2; exit 1; }
 done
@@ -91,7 +92,7 @@ fi
 # Updating our controls does not require rebuilding the SDK staging directory.
 cp -- "$ROOT/native/"studio_controls.{cpp,hpp} "$ROOT/native/"studio_broadcast.{cpp,hpp} "$ROOT/native/studio_render_size.hpp" "$ROOT/native/studio_background.hpp" "$ROOT/native/studio_parameters.hpp" "$ROOT/native/studio_parameter_socket.hpp" "$ROOT/native/studio_ui_layout.hpp" "$ROOT/native/studio_ui.hpp" "$ROOT/native/studio_ui.cpp" "$ROOT/native/studio_ui_theme.hpp" "$ROOT/native/studio_ui_preferences.hpp" "$ROOT/native/studio_physics.hpp" "$ROOT/native/studio_physics_settings.hpp" "$ROOT/native/studio_animations.hpp" "$ROOT/native/studio_items.hpp" "$ROOT/native/studio_item_attachment.hpp" "$ROOT/native/studio_items_image.cpp" "$ROOT/native/studio_items_vk.hpp" "$ROOT/native/studio_items_vk.cpp" "$STAGE/Samples/Vulkan/Demo/proj.linux.cmake/src/"
 NATIVE_SRC="$STAGE/Samples/Vulkan/Demo/proj.linux.cmake/src"
-cp -- "$ROOT/native/"studio_app_icon.{cpp,hpp} "$NATIVE_SRC/"
+cp -- "$ROOT/native/"studio_app_icon.{cpp,hpp} "$ROOT/native/"studio_tray.{cpp,hpp} "$NATIVE_SRC/"
 python3 "$ROOT/scripts/embed-app-icon.py" "$ROOT/assets/icons" "$NATIVE_SRC/studio_app_icon_data.hpp"
 # Build the tiny item compositor shaders with the same SDK toolchain.
 glslc "$ROOT/native/items.vert" -o "$ROOT/build/items.vert.spv"

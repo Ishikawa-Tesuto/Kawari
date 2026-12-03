@@ -46,7 +46,7 @@ int main(){
     }
     ui_fill_preview()=false;ui_compact_bars()=false;
     assert(render_size(800,600).width==1920 && render_size(800,600).height==1080);
-    setenv("STUDIO_NO_PREVIEW","1",1); assert(!ui_requested());
+    setenv("STUDIO_NO_PREVIEW","1",1); assert(ui_requested()); // Tray restore still has a studio.
     unsetenv("STUDIO_NO_PREVIEW");setenv("STUDIO_UI","0",1);assert(ui_preview_height(600)==600);
     setenv("STUDIO_UI","1",1);setenv("STUDIO_BROADCAST","0",1);assert(!ui_requested());
     setenv("STUDIO_BROADCAST","1",1);ui_available()=false;assert(ui_preview_height(600)==600);
@@ -108,7 +108,7 @@ int main(){
             assert(output_size(w,h).width==1920&&output_size(w,h).height==1080);
         }
     }
-    setenv("STUDIO_NO_PREVIEW","1",1);auto a=ui_preview_area(1280,720);assert(a.x==0&&a.y==0&&a.w==1280&&a.h==720&&a.input_right==1280);
+    setenv("STUDIO_UI","0",1);auto a=ui_preview_area(1280,720);assert(a.x==0&&a.y==0&&a.w==1280&&a.h==720&&a.input_right==1280);
 }
 '''
         with tempfile.TemporaryDirectory() as d:

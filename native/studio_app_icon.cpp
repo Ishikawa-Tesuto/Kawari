@@ -49,6 +49,20 @@ GLFWwindow* create_window(int width, int height, const char* title, GLFWmonitor*
     return window;
 }
 
+std::vector<unsigned char> tray_argb_pixels() {
+    std::vector<unsigned char> pixels;
+    if (!decode(png_32, tray_icon_size, pixels)) return {};
+    // StatusNotifierItem expects ARGB32 in network byte order.
+    for (std::size_t i = 0; i < pixels.size(); i += 4) {
+        const auto alpha = pixels[i + 3];
+        pixels[i + 3] = pixels[i + 2];
+        pixels[i + 2] = pixels[i + 1];
+        pixels[i + 1] = pixels[i];
+        pixels[i] = alpha;
+    }
+    return pixels;
+}
+
 bool add_to_atlas(ImFontAtlas& atlas, ImVec2& uv_min, ImVec2& uv_max) {
     constexpr int side = 64;
     std::vector<unsigned char> pixels;

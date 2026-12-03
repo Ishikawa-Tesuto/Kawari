@@ -410,7 +410,7 @@ void update_controls(Model* m, GLFWwindow* w) {
     if (!m) return;
     std::array<bool, keys.size()> pressed{};
     for (size_t i=0; i<keys.size(); ++i) {
-        bool now = w && !no_preview_requested() && glfwGetKey(w, keys[i]) == GLFW_PRESS;
+        bool now = w && !background_frame() && glfwGetKey(w, keys[i]) == GLFW_PRESS;
         pressed[i] = now && !previous[i];
         previous[i] = now;
     }
@@ -462,7 +462,7 @@ void update_controls(Model* m, GLFWwindow* w) {
     }
     for (const auto& item: overrides) m->SetParameterValue(item.first, item.second);
     if(editor_target>=0&&editor_target<count)m->SetParameterValue(editor_target,editor_test_value);
-    if (changed && w && !no_preview_requested() && !ui_requested()) title(m,w);
+    if (changed && w && !background_frame() && !ui_requested()) title(m,w);
 }
 void apply_manual_overrides(Model* m) {
     if(!m)return;

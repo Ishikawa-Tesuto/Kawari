@@ -7,3 +7,9 @@ Icon=ru.tesutoidclub.Kawari
 StartupWMClass=ru.tesutoidclub.Kawari
 Terminal=false
 Categories=AudioVideo;
+Actions=StartInTray;
+
+[Desktop Action StartInTray]
+Name=Start in Tray
+Name[ru]=Запустить в трее
+Exec=/usr/bin/kawari --no-preview

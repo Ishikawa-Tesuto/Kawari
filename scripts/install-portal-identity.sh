@@ -37,5 +37,6 @@ EXEC="${EXEC//\\/\\\\}"; EXEC="${EXEC//\"/\\\"}"; EXEC="${EXEC//\$/\\\$}"; EXEC=
 EXEC="${EXEC//\\/\\\\}"
 TMP="$(mktemp "$APPLICATIONS/.kawari.XXXXXX")"; trap 'rm -f "$TMP"' EXIT
 printf '[Desktop Entry]\nType=Application\nName=Kawari\nExec="%s" --allow-plugin VBridger\nIcon=%s\nStartupWMClass=%s\nTerminal=false\nCategories=AudioVideo;\n' "$EXEC" "$APP_ID" "$APP_ID" > "$TMP"
+printf 'Actions=StartInTray;\n\n[Desktop Action StartInTray]\nName=Start in Tray\nName[ru]=Запустить в трее\nExec="%s" --allow-plugin VBridger --no-preview\n' "$EXEC" >> "$TMP"
 chmod 644 "$TMP"; mv -f -- "$TMP" "$APPLICATIONS/$APP_ID.desktop"
 echo "Kawari desktop entry: $APPLICATIONS/$APP_ID.desktop"

@@ -470,27 +470,30 @@ endif()
     files[src / 'VulkanManager.cpp'] = vm
     files[src / 'VulkanManager.hpp'] = rep(read('VulkanManager.hpp'), '    void UpdateDrawFrame();', '    bool UpdateDrawFrame();', 'acquire declaration')
     delegate = files[src / 'LAppDelegate.cpp']
-    delegate = rep(delegate, '#include "studio_render_size.hpp"', '#include "studio_render_size.hpp"\n#include "studio_background.hpp"\n#include "studio_broadcast.hpp"', 'background delegate include')
+    delegate = rep(delegate, '#include "studio_render_size.hpp"', '#include "studio_render_size.hpp"\n#include "studio_background.hpp"\n#include "studio_broadcast.hpp"\n#include "studio_tray.hpp"', 'background delegate include')
     delegate = rep(delegate, 'void LAppDelegate::Run()\n{', '''void LAppDelegate::Run()
 {
     studio::install_stop_signals();
-    const bool noPreview = studio::broadcast_requested() && studio::no_preview_requested();
-    if (noPreview) {
-        glfwHideWindow(_window);
-        std::fprintf(stdout,"[studio] no-preview mode; Ctrl+C to stop\\n");
-        std::fflush(stdout);
-    }''', 'no preview startup')
+    if (studio::broadcast_requested() && studio::no_preview_requested()) studio::tray::request_hide();
+    // Let a newly shown Wayland window present before checking focus.
+    bool previewNeedsFrame = true;''', 'tray startup')
     delegate = rep(delegate, '    while (glfwWindowShouldClose(_window) == GL_FALSE && !_isEnd)', '    while (glfwWindowShouldClose(_window) == GL_FALSE && !_isEnd && !studio::stop_requested())', 'graceful stop')
     delegate = rep(delegate, '        while (width == 0 || height == 0)', '        if (studio::broadcast_requested() && (width == 0 || height == 0)) return false;\n        while (width == 0 || height == 0)', 'no blocking zero-size wait while broadcasting')
     delegate = rep(delegate, '        _view->DestroyRenderTarget();', '        if (!studio::fixed_canvas()) _view->DestroyRenderTarget();', 'preserve master target on swapchain rebuild')
     delegate = rep(delegate, '        VulkanManager::GetInstance()->UpdateDrawFrame();\n\n        if (RecreateSwapchain())\n        {\n            continue;\n        }', '''        auto* vk = VulkanManager::GetInstance();
         if (studio::broadcast_requested()) {
+            if (studio::tray::update(_window)) {
+                previewNeedsFrame = true;
+                vk->InvalidateStudioSwapchain();
+            }
+            if (glfwWindowShouldClose(_window)) break;
             int fbw=0, fbh=0;
             glfwGetFramebufferSize(_window,&fbw,&fbh);
-            bool preview=studio::can_preview(noPreview,
+            bool preview=studio::can_preview(false,
                 glfwGetWindowAttrib(_window,GLFW_VISIBLE)==GLFW_TRUE,
                 glfwGetWindowAttrib(_window,GLFW_ICONIFIED)==GLFW_TRUE,fbw,fbh,
-                glfwGetWindowAttrib(_window,GLFW_FOCUSED)==GLFW_TRUE,studio::pause_unfocused_preview());
+                glfwGetWindowAttrib(_window,GLFW_FOCUSED)==GLFW_TRUE,
+                studio::pause_unfocused_preview() && !previewNeedsFrame);
             if (preview) {
                 studio::FramePhaseTimer acquireTime(studio::FramePhase::Acquire);
                 if (vk->GetIsWindowSizeChanged()) {
@@ -505,6 +508,7 @@ endif()
             if (preview) {
                 studio::FramePhaseTimer presentTime(studio::FramePhase::Preview);
                 vk->PostDraw();
+                previewNeedsFrame = previewNeedsFrame && vk->GetIsWindowSizeChanged();
             }
             studio::pace_frame();
             continue;
@@ -544,10 +548,10 @@ endif()
     files[src / 'LAppView.cpp'] = view
     delegate = files[src / 'LAppDelegate.cpp']
     delegate = rep(delegate, '#include "studio_background.hpp"', '#include "studio_background.hpp"\n#include "studio_ui.hpp"\n#include "studio_ui_layout.hpp"', 'workspace lifecycle include')
-    delegate = rep(delegate, 'void LAppDelegate::Release()\n{', 'void LAppDelegate::Release()\n{\n    studio::camera_save();\n    studio::ui_shutdown();', 'workspace teardown before device')
+    delegate = rep(delegate, 'void LAppDelegate::Release()\n{', 'void LAppDelegate::Release()\n{\n    studio::tray::shutdown();\n    studio::camera_save();\n    studio::ui_shutdown();', 'workspace teardown before device')
     files[src / 'LAppDelegate.cpp'] = delegate
     h = files[src / 'VulkanManager.hpp']
-    h = rep(h, '    bool UpdateDrawFrame();', '    bool UpdateDrawFrame();\n    VkInstance GetStudioInstance() const { return _instance; }', 'workspace instance accessor')
+    h = rep(h, '    bool UpdateDrawFrame();', '    bool UpdateDrawFrame();\n    void InvalidateStudioSwapchain() { _isSwapchainInvalid = true; }\n    VkInstance GetStudioInstance() const { return _instance; }', 'workspace instance accessor')
     files[src / 'VulkanManager.hpp'] = h
     cmake = files[src / 'CMakeLists.txt']
     cmake += """
@@ -558,6 +562,7 @@ endif()
 target_sources(${APP_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/studio_ui.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/studio_app_icon.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/studio_tray.cpp
     "${STUDIO_IMGUI_ROOT}/imgui.cpp"
     "${STUDIO_IMGUI_ROOT}/imgui_draw.cpp"
     "${STUDIO_IMGUI_ROOT}/imgui_tables.cpp"
@@ -565,6 +570,9 @@ target_sources(${APP_NAME} PRIVATE
     "${STUDIO_IMGUI_ROOT}/backends/imgui_impl_glfw.cpp"
     "${STUDIO_IMGUI_ROOT}/backends/imgui_impl_vulkan.cpp")
 target_include_directories(${APP_NAME} PRIVATE "${STUDIO_IMGUI_ROOT}" "${STUDIO_IMGUI_ROOT}/backends")
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(STUDIO_GIO REQUIRED IMPORTED_TARGET gio-2.0)
+target_link_libraries(${APP_NAME} PRIVATE PkgConfig::STUDIO_GIO)
 """
     files[src / 'CMakeLists.txt'] = cmake
     # P0.5a1: allocate larger masks from the start, before descriptor creation.
@@ -772,7 +780,7 @@ void LAppModel::StudioReleaseTexturesExcept(LAppModel* keep)
     # Validate all anchors before writing any files.
     for p, contents in files.items():
         p.write_text(contents, encoding='utf-8')
-    for name in ('studio_controls.hpp', 'studio_controls.cpp', 'studio_broadcast.hpp', 'studio_broadcast.cpp', 'studio_render_size.hpp', 'studio_background.hpp', 'studio_parameters.hpp', 'studio_parameter_socket.hpp', 'studio_ui_layout.hpp', 'studio_ui.hpp', 'studio_ui.cpp', 'studio_ui_theme.hpp', 'studio_ui_preferences.hpp', 'studio_physics_settings.hpp', 'studio_physics.hpp', 'studio_animations.hpp', 'studio_items.hpp', 'studio_item_attachment.hpp', 'studio_items_image.cpp', 'studio_items_vk.hpp', 'studio_items_vk.cpp', 'studio_app_icon.hpp', 'studio_app_icon.cpp'):
+    for name in ('studio_controls.hpp', 'studio_controls.cpp', 'studio_broadcast.hpp', 'studio_broadcast.cpp', 'studio_render_size.hpp', 'studio_background.hpp', 'studio_parameters.hpp', 'studio_parameter_socket.hpp', 'studio_ui_layout.hpp', 'studio_ui.hpp', 'studio_ui.cpp', 'studio_ui_theme.hpp', 'studio_ui_preferences.hpp', 'studio_physics_settings.hpp', 'studio_physics.hpp', 'studio_animations.hpp', 'studio_items.hpp', 'studio_item_attachment.hpp', 'studio_items_image.cpp', 'studio_items_vk.hpp', 'studio_items_vk.cpp', 'studio_app_icon.hpp', 'studio_app_icon.cpp', 'studio_tray.hpp', 'studio_tray.cpp'):
         shutil.copyfile(native / name, src / name)
     print('[studio] SDK hooks applied')
 

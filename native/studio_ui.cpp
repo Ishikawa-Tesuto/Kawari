@@ -1,6 +1,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include "studio_app_icon.hpp"
+#include "studio_tray.hpp"
 #include "studio_ui.hpp"
 #include "studio_ui_layout.hpp"
 #include "studio_controls.hpp"
@@ -636,8 +637,12 @@ void broadcast_popup(const ImVec2& sz){
     ImGui::Separator();
     ImGui::Checkbox("Pause unfocused preview",&d.pause_unfocused_preview);
     ImGui::SetItemTooltip("Continues broadcasting while the preview window is inactive.");
-    ImGui::Checkbox("Start without preview",&d.no_preview);
-    if(d.no_preview)ImGui::TextWrapped("Use --preview at launch to restore the interface.");
+    ImGui::BeginDisabled(switch_pending);
+    if(ImGui::Button(ui::tr("Hide to tray","Скрыть в трей"))) tray::request_hide();
+    ImGui::EndDisabled();
+    if(tray::hide_failed()) ImGui::TextWrapped("%s",ui::tr(
+        "System tray unavailable. The studio stays open.",
+        "Системный трей недоступен. Студия остаётся открытой."));
     ImGui::EndTabItem();}
     ImGui::EndTabBar();}
     ImGui::EndChild();

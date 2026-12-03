@@ -13,7 +13,8 @@ ROOT=Path(__file__).resolve().parents[1]
 BIN=ROOT/'api-rust/target/release/studio'
 API=BIN.with_name('studio-vts-api')
 DEFAULT='kawari-broadcast-1\n1920 1080 60 60 1024 1 0 0\n'
-SAVED='kawari-broadcast-2\n1280 720 120 30 512 2 1 1 1\n'
+SAVED='kawari-broadcast-2\n1280 720 120 30 512 2 0 1 1\n'
+LEGACY_HIDDEN='kawari-broadcast-2\n1280 720 120 30 512 2 1 1 1\n'
 
 class WireFormat(unittest.TestCase):
     def test_cpp_wire_format(self):
@@ -25,7 +26,8 @@ int main(){
     UiBroadcast d,s;
     assert(ui_write_broadcast(d)=="kawari-broadcast-1\n1920 1080 60 60 1024 1 0 0\n");
     std::istringstream in("kawari-broadcast-1\n1280 720 120 30 512 2 1 1\n");
-    assert(ui_read_broadcast(in,s)&&s.valid()&&s.width==1280&&s.height==720&&s.fps==120&&s.bfps==30&&s.mask==512&&s.ssaa==2&&s.no_preview&&s.stats);
+    assert(ui_read_broadcast(in,s)&&s.valid()&&s.width==1280&&s.height==720&&s.fps==120&&s.bfps==30&&s.mask==512&&s.ssaa==2&&s.stats);
+    assert(ui_write_broadcast(s)=="kawari-broadcast-1\n1280 720 120 30 512 2 0 1\n");
     assert(s.restart_diff(d));
     auto t=d;t.fps=120;t.stats=true;assert(!t.restart_diff(d)&&!(t==d));
     t.pause_unfocused_preview=true;
@@ -93,8 +95,10 @@ while True:
                 self.assertTrue(request('invalid').startswith('error:'));self.assertEqual(config.read_text(),SAVED)
                 self.assertEqual(data['pid'],json.loads(info.read_text())['pid']);os.kill(data['pid'],0)
             launch([],first)
-            launch([],lambda child,data,mail:self.assertEqual(data['settings'],['1280','720','120','30','512','2','1','1','1']))
+            config.write_text(LEGACY_HIDDEN)
+            launch([],lambda child,data,mail:self.assertEqual(data['settings'],['1280','720','120','30','512','2','0','1','1']))
+            launch(['--no-preview'],lambda child,data,mail:self.assertEqual(data['settings'],['1280','720','120','30','512','2','1','1','1']))
             launch(['--preview','--keep-unfocused-preview','--no-stats','--broadcast-size','1920x1080','--fps','60','--mask-size','1024'],lambda child,data,mail:self.assertEqual(data['settings'],['1920','1080','60','30','1024','2','0','0','0']))
-            self.assertEqual(config.read_text(),SAVED)
+            self.assertEqual(config.read_text(),LEGACY_HIDDEN)
 
 if __name__=='__main__':unittest.main()

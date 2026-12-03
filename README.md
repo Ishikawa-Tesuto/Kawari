@@ -48,7 +48,7 @@ sudo pacman -S --needed \
   vulkan-headers vulkan-icd-loader vulkan-tools \
   pipewire libdrm mesa wayland wayland-protocols libxkbcommon \
   libx11 libxrandr libxinerama libxcursor libxi libxext \
-  libpng giflib ttf-dejavu
+  libpng giflib glib2 ttf-dejavu
 ```
 
 ### 2. Set up the Cubism SDK
@@ -89,7 +89,7 @@ To launch a source build from your application menu, install its launcher and ic
 
 Set the stream resolution and target frame rate under **Settings → Broadcast**. Changes to either setting take effect the next time you start Kawari. Run `./scripts/broadcast-status.sh` to check whether Kawari is publishing the stream.
 
-Use `--no-preview` to stream with the preview window hidden. If you saved that mode as your default, pass `--preview` to show the window for one launch.
+Kawari opens the studio by default. Use **Settings → General → Hide to tray**, the launcher action **Start in Tray**, or `--no-preview` to stream with the studio hidden. Click the tray icon or choose **Open Studio** from its menu to restore the same session. **Quit** stops Kawari. If the desktop has no StatusNotifier tray, Kawari keeps the studio visible.
 
 When streaming a game, enable **Settings → General → Pause unfocused preview** to suspend window rendering while the game has focus. PipeWire output continues and the preview resumes when Kawari regains focus. With an Unlimited render limit, the background renderer paces itself at the active broadcast FPS. For a one-launch override, use `--pause-unfocused-preview` or `--keep-unfocused-preview`.
 

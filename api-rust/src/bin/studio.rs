@@ -87,13 +87,13 @@ fn prepare_model(model:&Path,dest:&Path,cfg_path:&Path,cfg:&V)->R<()> {
 // App-wide broadcast preferences. The GUI writes requests only to the private
 // supervisor mailbox; the supervisor validates and atomically stores them.
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-struct BroadcastSettings { width:u32,height:u32,fps:u32,bfps:u32,mask:u32,ssaa:u32,no_preview:bool,stats:bool,pause_unfocused_preview:bool }
-impl Default for BroadcastSettings {fn default()->Self{Self{width:1920,height:1080,fps:60,bfps:60,mask:1024,ssaa:1,no_preview:false,stats:false,pause_unfocused_preview:false}}}
+struct BroadcastSettings { width:u32,height:u32,fps:u32,bfps:u32,mask:u32,ssaa:u32,stats:bool,pause_unfocused_preview:bool }
+impl Default for BroadcastSettings {fn default()->Self{Self{width:1920,height:1080,fps:60,bfps:60,mask:1024,ssaa:1,stats:false,pause_unfocused_preview:false}}}
 impl BroadcastSettings {
     fn valid(&self)->bool{(320..=7680).contains(&self.width)&&(320..=7680).contains(&self.height)&&matches!(self.fps,0|30|60|120|144)&&matches!(self.bfps,30|60|120|144)&&matches!(self.mask,256|512|1024|2048)&&matches!(self.ssaa,1|2)&& (self.ssaa==1||(self.width<=3840&&self.height<=3840))}
     fn encode(&self)->String {
         let (version,focus)=if self.pause_unfocused_preview{("kawari-broadcast-2"," 1")}else{("kawari-broadcast-1","")};
-        format!("{version}\n{} {} {} {} {} {} {} {}{focus}\n",self.width,self.height,self.fps,self.bfps,self.mask,self.ssaa,self.no_preview as u8,self.stats as u8)
+        format!("{version}\n{} {} {} {} {} {} 0 {}{focus}\n",self.width,self.height,self.fps,self.bfps,self.mask,self.ssaa,self.stats as u8)
     }
     fn decode(text:&str)->R<Self>{
         let mut fields=text.split_whitespace();
@@ -106,8 +106,9 @@ impl BroadcastSettings {
         for value in &mut n[..count] {
             *value=fields.next().ok_or_else(||err("Incomplete broadcast settings"))?.parse()?;
         }
+        // Older files used slot 6 to hide the studio on every launch.
         let settings=Self{width:n[0],height:n[1],fps:n[2],bfps:n[3],mask:n[4],ssaa:n[5],
-            no_preview:n[6]==1,stats:n[7]==1,pause_unfocused_preview:n[8]==1};
+            stats:n[7]==1,pause_unfocused_preview:n[8]==1};
         if fields.next().is_some()||n[6..].iter().any(|&v|v>1)||!settings.valid(){
             return Err(err("Invalid broadcast settings"));
         }
@@ -131,7 +132,6 @@ fn parse()->R<Option<Args>>{
         if !explicit.contains("--broadcast-fps"){a.bfps=saved.bfps}
         if !explicit.contains("--mask-size"){a.mask=env::var("STUDIO_MASK_SIZE").ok().and_then(|v|v.parse::<u32>().ok()).filter(|v|matches!(*v,256|512|1024|2048)).unwrap_or(saved.mask)}
         if !explicit.contains("--ssaa"){a.ssaa=env::var("STUDIO_SSAA").ok().and_then(|v|v.parse::<u32>().ok()).filter(|v|matches!(*v,1|2)).unwrap_or(saved.ssaa)}
-        if !explicit.contains("--no-preview")&&!explicit.contains("--preview"){a.no_preview=saved.no_preview&&!a.no_broadcast}
         if !explicit.contains("--stats")&&!explicit.contains("--no-stats"){a.stats=saved.stats}
         if !explicit.contains("--pause-unfocused-preview")&&!explicit.contains("--keep-unfocused-preview"){
             a.pause_unfocused_preview=saved.pause_unfocused_preview;
@@ -140,7 +140,7 @@ fn parse()->R<Option<Args>>{
     }
     if (a.model.as_os_str().is_empty()&&a.prepare_only)||a.port==0||a.allowed.iter().any(|s|s.trim().is_empty())||!matches!(a.fps,0|30|60|120|144)||!matches!(a.bfps,30|60|120|144)||!a.broadcast_settings().valid()||a.no_preview&&a.no_broadcast{return Err(err("Invalid options; prepare-only requires a model"))}Ok(Some(a))
 }
-impl Args {fn broadcast_settings(&self)->BroadcastSettings{BroadcastSettings{width:self.output.0,height:self.output.1,fps:self.fps,bfps:self.bfps,mask:self.mask,ssaa:self.ssaa,no_preview:self.no_preview,stats:self.stats,pause_unfocused_preview:self.pause_unfocused_preview}}}
+impl Args {fn broadcast_settings(&self)->BroadcastSettings{BroadcastSettings{width:self.output.0,height:self.output.1,fps:self.fps,bfps:self.bfps,mask:self.mask,ssaa:self.ssaa,stats:self.stats,pause_unfocused_preview:self.pause_unfocused_preview}}}
 struct Profile{model:PathBuf,runtime:PathBuf,mapping:Option<PathBuf>,state:PathBuf,tokens:PathBuf,view:PathBuf,_lock:File}
 fn profile_key(p:&Path)->R<String>{let s=p.to_str().ok_or_else(||err("Model path must be UTF-8"))?;Ok(Sha256::digest(s.as_bytes()).iter().take(12).map(|b|format!("{b:02x}")).collect::<Vec<_>>().join(""))}
 fn prepare(a:&Args)->R<Profile>{
@@ -223,7 +223,7 @@ fn viewer_command(a:&Args,p:&Profile,runtime:&RuntimePaths)->R<Command>{
     if !meta.is_file()||meta.mode()&0o111==0{return Err(err(format!("Renderer is not an executable file: {}",backend.display())))}
     println!("[studio] renderer: {}",backend.display());
     let mut cmd=Command::new(&backend);cmd.current_dir(backend.parent().unwrap());
-    if runtime.installed && env::var_os("STUDIO_UI").is_none() {
+    if env::var_os("STUDIO_UI").is_none() {
         cmd.env("STUDIO_UI", "1");
     }
     for(k,v)in [("STUDIO_FPS",a.fps.to_string()),("STUDIO_MASK_SIZE",a.mask.to_string()),("STUDIO_SSAA",a.ssaa.to_string()),("STUDIO_OFFSCREEN",((!a.no_broadcast) as u8).to_string()),("STUDIO_STATS",(a.stats as u8).to_string()),("STUDIO_DEMO","0".into()),("STUDIO_BROADCAST",((!a.no_broadcast) as u8).to_string()),("STUDIO_NO_PREVIEW",(a.no_preview as u8).to_string()),("STUDIO_PAUSE_UNFOCUSED_PREVIEW",(a.pause_unfocused_preview as u8).to_string()),("STUDIO_BROADCAST_FPS",a.bfps.to_string()),("STUDIO_PARAMETER_INPUT","1".into()),("STUDIO_WIDTH",a.size.0.to_string()),("STUDIO_HEIGHT",a.size.1.to_string()),("STUDIO_BROADCAST_WIDTH",a.output.0.to_string()),("STUDIO_BROADCAST_HEIGHT",a.output.1.to_string())]{cmd.env(k,v);}cmd.env("STUDIO_MODEL",&p.runtime).env_remove("STUDIO_PARAMETER_MAP").env_remove("STUDIO_EDITABLE_MAP");if let Some(m)=&p.mapping{cmd.env("STUDIO_PARAMETER_MAP",m);if a.mapping.is_none(){cmd.env("STUDIO_EDITABLE_MAP",m);}}Ok(cmd)
@@ -283,7 +283,7 @@ fn run_session(a:&mut Args,p:&mut Profile,lib:&mut library::Library,runtime:&Run
     println!("[studio] runtime: {}",runtime.root.display());
     let api_bin=runtime.bin_dir.join("studio-vts-api");
     if !api_bin.is_file(){return Err(err(format!("Rust API missing: {}",api_bin.display())))}
-    let hot=env::var("STUDIO_HOT_SWITCH").map_or(runtime.installed, |v| v == "1")&&!a.no_broadcast&&!a.no_preview;
+    let hot=env::var("STUDIO_HOT_SWITCH").map_or(runtime.installed, |v| v == "1")&&!a.no_broadcast;
     // Private session mailbox; only supervisor commits model paths and catalog.
     let mailbox=private_mailbox().map_err(|e|err(format!("Cannot create session IPC in {}: {e}",env::temp_dir().display())))?;
     atomic_text(&mailbox.path().join("broadcast-current.tsv"),&a.broadcast_settings().encode())?;
@@ -321,6 +321,7 @@ fn run_session(a:&mut Args,p:&mut Profile,lib:&mut library::Library,runtime:&Run
             let Some(path)=library::take_request(mailbox.path())? else{return Ok(None)};
             let next=library::original(&path)?;if next==p.model{return Err(err("Model is already loaded"))}
             let mut next_args=a.clone();next_args.model=next;next_args.profile=None;next_args.runtime=None;next_args.mapping=None;next_args.state=None;
+            next_args.no_preview=false; // The model library request comes from the visible studio.
             let next_profile=prepare(&next_args)?;Ok(Some((next_args,next_profile)))
         })();
         match selection{
@@ -383,5 +384,7 @@ fn main(){match run(){Ok(code)=>std::process::exit(code),Err(e)=>{eprintln!("[st
     let value=BroadcastSettings::decode(enabled).unwrap();
     assert!(value.pause_unfocused_preview);
     assert_eq!(value.encode(),enabled);
+    let hidden="kawari-broadcast-2\n1920 1080 60 60 1024 1 1 0 1\n";
+    assert_eq!(BroadcastSettings::decode(hidden).unwrap().encode(),enabled);
     assert!(BroadcastSettings::decode("kawari-broadcast-2 1920 1080 60 60 1024 1 0 0 2").is_err());
 }#[test]fn roundtrip_and_validation(){let d=BroadcastSettings::default();assert_eq!(BroadcastSettings::decode(&d.encode()).unwrap(),d);for bad in ["kawari-broadcast-1 0 1080 60 60 1024 1 0 0","kawari-broadcast-1 7680 4320 60 60 1024 2 0 0","kawari-broadcast-1 1920 1080 61 60 1024 1 0 0","kawari-broadcast-1 1920 1080 60 60 1024 1 2 0","kawari-broadcast-1 1920 1080 60 60 1024 1 0 0 trailing"]{assert!(BroadcastSettings::decode(bad).is_err());}}}
