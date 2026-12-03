@@ -572,7 +572,8 @@ target_sources(${APP_NAME} PRIVATE
 target_include_directories(${APP_NAME} PRIVATE "${STUDIO_IMGUI_ROOT}" "${STUDIO_IMGUI_ROOT}/backends")
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(STUDIO_GIO REQUIRED IMPORTED_TARGET gio-2.0)
-target_link_libraries(${APP_NAME} PRIVATE PkgConfig::STUDIO_GIO)
+# Cubism uses the plain target_link_libraries signature for Demo.
+target_link_libraries(${APP_NAME} PkgConfig::STUDIO_GIO)
 """
     files[src / 'CMakeLists.txt'] = cmake
     # P0.5a1: allocate larger masks from the start, before descriptor creation.
