@@ -15,6 +15,8 @@ bool pick_artmesh(Item& item,float canvas_x,float canvas_y);
 bool attach_to_root(Item& item,bool root);
 bool move_item(Item& item,float dx,float dy);
 void init(VkPhysicalDevice gpu,VkDevice device,VkQueue queue,unsigned family);
+// Finish item passes and release views before replacing the model framebuffer.
+void wait_frames();
 void shutdown();
 void render(VkImage target,VkFormat format,unsigned w,unsigned h);
 }}

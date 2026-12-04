@@ -138,8 +138,8 @@ int main(){
         self.assertIn('"KawariItems":items',editor)
         self.assertIn('if(type=="I")',ui)
         self.assertIn('Unchanged\\0Show\\0Hide\\0',ui)
-        self.assertIn('auto rows=s.rows;',vk)
-        self.assertIn('i=effective(i,editor_runtime(),now)',vk)
-        self.assertIn('for(auto& i:rows)if(!i.behind)',vk)
+        self.assertIn('auto rows = s.rows;',vk)
+        self.assertIn('item = effective(item, editor_runtime(), now)',vk)
+        self.assertIn('if (!item.behind) draw(cmd, item, aspect)',vk)
 
 if __name__=='__main__':unittest.main()

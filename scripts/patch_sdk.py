@@ -335,13 +335,13 @@ void LAppModel::SetupModel(ICubismModelSetting* setting)""", 'parameter updater 
     }''', 'broadcast model texture')
     files[src / 'LAppView.cpp'] = view
     model = files[src / 'LAppModel.cpp']
-    model = rep(model, '#include "studio_controls.hpp"', '#include "studio_controls.hpp"\n#include "studio_items_vk.hpp"', 'ArtMesh capture include')
+    model = rep(model, '#include "studio_controls.hpp"', '#include "studio_controls.hpp"\n#include "studio_items_vk.hpp"\n#include "studio_broadcast.hpp"', 'ArtMesh capture include')
     model = rep(model, '    matrix.MultiplyByMatrix(_modelMatrix);', '''    matrix.MultiplyByMatrix(_modelMatrix);
     if (_renderBuffer.IsValid()) {
         studio::items::capture_mesh_frame(*_model, matrix.GetArray(),
             _renderBuffer.GetBufferWidth(), _renderBuffer.GetBufferHeight());
     }''', 'ArtMesh capture projection')
-    model = rep(model, 'LAppModel::~LAppModel()\n{', 'LAppModel::~LAppModel()\n{\n    studio::items::forget_mesh_model(_model);', 'ArtMesh capture release')
+    model = rep(model, 'LAppModel::~LAppModel()\n{', 'LAppModel::~LAppModel()\n{\n    studio::broadcast_wait_transfers();\n    studio::items::wait_frames();\n    studio::items::forget_mesh_model(_model);', 'ArtMesh capture release')
     files[src / 'LAppModel.cpp'] = model
     vm = files[src / 'VulkanManager.cpp']
     vm = rep(vm, '#include "VulkanManager.hpp"', '#include "VulkanManager.hpp"\n#include "studio_broadcast.hpp"\n#include "studio_items_vk.hpp"\n#include <vector>\n#include <cstdlib>\n#include <cstdio>\n#include <cstring>', 'broadcast device include')
@@ -470,7 +470,7 @@ endif()
     files[src / 'VulkanManager.cpp'] = vm
     files[src / 'VulkanManager.hpp'] = rep(read('VulkanManager.hpp'), '    void UpdateDrawFrame();', '    bool UpdateDrawFrame();', 'acquire declaration')
     delegate = files[src / 'LAppDelegate.cpp']
-    delegate = rep(delegate, '#include "studio_render_size.hpp"', '#include "studio_render_size.hpp"\n#include "studio_background.hpp"\n#include "studio_broadcast.hpp"\n#include "studio_tray.hpp"', 'background delegate include')
+    delegate = rep(delegate, '#include "studio_render_size.hpp"', '#include "studio_render_size.hpp"\n#include "studio_background.hpp"\n#include "studio_broadcast.hpp"\n#include "studio_items_vk.hpp"\n#include "studio_tray.hpp"', 'background delegate include')
     delegate = rep(delegate, 'void LAppDelegate::Run()\n{', '''void LAppDelegate::Run()
 {
     studio::install_stop_signals();
@@ -479,7 +479,7 @@ endif()
     bool previewNeedsFrame = true;''', 'tray startup')
     delegate = rep(delegate, '    while (glfwWindowShouldClose(_window) == GL_FALSE && !_isEnd)', '    while (glfwWindowShouldClose(_window) == GL_FALSE && !_isEnd && !studio::stop_requested())', 'graceful stop')
     delegate = rep(delegate, '        while (width == 0 || height == 0)', '        if (studio::broadcast_requested() && (width == 0 || height == 0)) return false;\n        while (width == 0 || height == 0)', 'no blocking zero-size wait while broadcasting')
-    delegate = rep(delegate, '        _view->DestroyRenderTarget();', '        if (!studio::fixed_canvas()) _view->DestroyRenderTarget();', 'preserve master target on swapchain rebuild')
+    delegate = rep(delegate, '        _view->DestroyRenderTarget();', '        studio::broadcast_wait_transfers();\n        studio::items::wait_frames();\n        if (!studio::fixed_canvas()) _view->DestroyRenderTarget();', 'preserve master target on swapchain rebuild')
     delegate = rep(delegate, '        VulkanManager::GetInstance()->UpdateDrawFrame();\n\n        if (RecreateSwapchain())\n        {\n            continue;\n        }', '''        auto* vk = VulkanManager::GetInstance();
         if (studio::broadcast_requested()) {
             if (studio::tray::update(_window)) {
@@ -548,7 +548,7 @@ endif()
     files[src / 'LAppView.cpp'] = view
     delegate = files[src / 'LAppDelegate.cpp']
     delegate = rep(delegate, '#include "studio_background.hpp"', '#include "studio_background.hpp"\n#include "studio_ui.hpp"\n#include "studio_ui_layout.hpp"', 'workspace lifecycle include')
-    delegate = rep(delegate, 'void LAppDelegate::Release()\n{', 'void LAppDelegate::Release()\n{\n    studio::broadcast_wait_transfers();\n    studio::tray::shutdown();\n    studio::camera_save();\n    studio::ui_shutdown();', 'workspace teardown before device')
+    delegate = rep(delegate, 'void LAppDelegate::Release()\n{', 'void LAppDelegate::Release()\n{\n    studio::broadcast_wait_transfers();\n    studio::items::wait_frames();\n    studio::tray::shutdown();\n    studio::camera_save();\n    studio::ui_shutdown();', 'workspace teardown before device')
     files[src / 'LAppDelegate.cpp'] = delegate
     h = files[src / 'VulkanManager.hpp']
     h = rep(h, '    bool UpdateDrawFrame();', '    bool UpdateDrawFrame();\n    void InvalidateStudioSwapchain() { _isSwapchainInvalid = true; }\n    VkInstance GetStudioInstance() const { return _instance; }', 'workspace instance accessor')

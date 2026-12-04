@@ -108,4 +108,97 @@ int main(){
         ui=(ROOT/'native/studio_ui.cpp').read_text()
         self.assertIn('items_popup(sz)',ui)
         self.assertNotIn('items::scene()',ui[ui.index('void ui_model_changed()'):ui.index('void ui_shutdown()')])
+
+    def test_item_frames_keep_textures_until_their_fence(self):
+        source=(ROOT/'native/studio_items_vk.cpp').read_text()
+        structures=source[source.index('constexpr unsigned frame_count'):source.index('PFN_vkCmdBeginRenderingKHR')]
+        completion=source[source.index('void release_frame('):source.index('VkShaderModule shader(')]
+        drain=source[source.index('void wait_frames()'):source.index('void shutdown()')]
+        upload=source[source.index('void upload_frame('):source.index('bool visible(')]
+        test=r'''
+#include "studio_items.hpp"
+#include <array>
+#include <cassert>
+#include <cstring>
+#include <memory>
+using namespace studio::items;
+using Clock = std::chrono::steady_clock;
+using VkBuffer=int;
+using VkDeviceMemory=int;
+using VkImage=int;
+using VkImageView=int;
+using VkDescriptorSet=int;
+using VkCommandBuffer=int;
+using VkFence=int;
+using VkResult=int;
+constexpr int dev=1;
+constexpr int VK_NULL_HANDLE=0, VK_SUCCESS=0, VK_NOT_READY=1, VK_TRUE=1;
+constexpr int VK_IMAGE_LAYOUT_UNDEFINED=0, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL=1;
+constexpr int VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL=2, VK_ACCESS_SHADER_READ_BIT=4, VK_ACCESS_TRANSFER_WRITE_BIT=8;
+constexpr int VK_IMAGE_ASPECT_COLOR_BIT=1;
+struct VkBufferImageCopy {
+    struct { unsigned aspect,mip,layer,count; } imageSubresource;
+    struct { unsigned width,height,depth; } imageExtent;
+};
+unsigned waits=0, destroyed_views=0, destroyed_textures=0;
+std::array<int, 4> status{};
+void vkDestroyImageView(int, int, void*) { ++destroyed_views; }
+int vkGetFenceStatus(int, int fence) { return status.at(fence); }
+int vkWaitForFences(int, int, const int* fence, int, uint64_t) {
+    ++waits; status.at(*fence)=VK_SUCCESS; return VK_SUCCESS;
+}
+void barrier(int,int,int,int,int,int) {}
+std::vector<int> copied;
+void vkCmdCopyBufferToImage(int,int buffer,int,int,int,const VkBufferImageCopy*) { copied.push_back(buffer); }
+'''+structures+completion+drain+r'''
+Texture::~Texture() { ++destroyed_textures; }
+std::array<std::array<unsigned char, 4>, 3> buffers{};
+void prepare_upload(Upload& upload, size_t size) {
+    if (upload.mapped) return;
+    static int count=0;
+    assert(size==4);
+    upload.mapped=buffers.at(count).data();
+    upload.buffer=++count;
+}
+'''+upload+r'''
+int main() {
+    auto texture=std::make_shared<Texture>();
+    std::weak_ptr<Texture> retired=texture;
+    texture->pixels.w=texture->pixels.h=1;
+    texture->pixels.frames={{11,12,13,14},{21,22,23,24}};
+    texture->pixels.delay={20,20};
+    const auto start=texture->start;
+    using ms=std::chrono::milliseconds;
+    for (unsigned i=0; i<frames.size(); ++i) {
+        frames[i].textures.push_back(texture);
+        frames[i].fence=int(i)+1;
+        frames[i].commands=int(i)+2;
+        frames[i].target_view=int(i)+10;
+        upload_frame(*texture,frames[i],i,start+ms(20*i));
+        frames[i].pending=true;
+        status[i+1]=VK_NOT_READY;
+    }
+    assert((copied==std::vector<int>{1,2,3}));
+    assert(buffers[0][0]==11 && buffers[1][0]==21 && buffers[2][0]==11);
+    assert(next_frame==0);
+    poll_frames();
+    assert(frames[0].pending && frames[1].pending && frames[2].pending && waits==0);
+    status[1]=VK_SUCCESS;
+    poll_frames();
+    assert(!frames[0].pending && frames[1].pending && frames[2].pending);
+    upload_frame(*texture,frames[0],0,start+ms(60));
+    assert(copied.back()==1 && buffers[0][0]==21 && buffers[2][0]==11);
+    texture.reset(); // The scene removes its last reference.
+    assert(!retired.expired() && destroyed_views==0 && destroyed_textures==0);
+    wait_frames();
+    assert(retired.expired() && destroyed_textures==1 && destroyed_views==3 && waits==2);
+}
+'''
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d);(p/'test.cpp').write_text(test)
+            subprocess.run(['c++','-std=c++11','-Wall','-Wextra','-Werror','-I',str(ROOT/'native'),str(p/'test.cpp'),'-o',str(p/'test')],check=True)
+            subprocess.run([str(p/'test')],check=True)
+        self.assertNotIn('vkQueueWaitIdle',source)
+        self.assertNotIn('vkDeviceWaitIdle',source)
+        self.assertIn('vkQueueSubmit(queue, 1, &submit, frame.fence)',source)
 if __name__=='__main__':unittest.main()
