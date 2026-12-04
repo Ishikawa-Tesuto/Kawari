@@ -70,6 +70,56 @@ int main() {
         self.assertIn('ensure_resize_image(dw,dh,dst_unorm)',SOURCE)
         self.assertIn('resize_w==w && resize_h==h && resize_format==format',SOURCE)
         self.assertIn('destroy_resize_image();',SOURCE[SOURCE.index('void broadcast_shutdown()'):])
+    def test_transfer_slots_reuse_only_after_completion(self):
+        slots=SOURCE[SOURCE.index('struct TransferSlot {'):SOURCE.index('// A reusable device-local')]
+        checks=SOURCE[SOURCE.index('TransferSlot* available_transfer()'):SOURCE.index('uint32_t setting(')]
+        program=r'''
+#include <algorithm>
+#include <array>
+#include <cassert>
+using VkCommandBuffer=int;
+using VkFence=int;
+using VkImage=int;
+constexpr int VK_NULL_HANDLE=0, VK_SUCCESS=0, VK_NOT_READY=1;
+const int dev=1;
+std::array<int, 4> status{};
+int vkGetFenceStatus(int, VkFence fence) { return status.at(fence); }
+void vkcheck(int result, const char*) { assert(result==VK_SUCCESS); }
+'''+slots+checks+r'''
+int main() {
+    assert(available_transfer()==&transfers[0]);
+    assert(!transfers_pending());
+    for(unsigned i=0;i<transfers.size();++i) {
+        auto* slot=available_transfer();
+        assert(slot==&transfers[i]);
+        slot->completed=int(i)+1;
+        slot->destination=int(i)+10;
+        status[slot->completed]=VK_NOT_READY;
+        assert(busy_destination(slot->destination));
+    }
+    assert(available_transfer()==nullptr);
+    assert(transfers_pending());
+    status[2]=VK_SUCCESS;
+    assert(available_transfer()==&transfers[1]);
+    assert(!busy_destination(11));
+    assert(busy_destination(10) && busy_destination(12));
+    status[1]=status[3]=VK_SUCCESS;
+    assert(available_transfer()==&transfers[0]);
+    assert(!transfers_pending());
+}
+'''
+        with tempfile.TemporaryDirectory() as t:
+            p=pathlib.Path(t); (p/'test.cpp').write_text(program)
+            subprocess.run(['c++','-std=c++11','-Wall','-Wextra','-Werror',str(p/'test.cpp'),'-o',str(p/'test')],check=True)
+            subprocess.run([str(p/'test')],check=True)
+    def test_frame_path_submits_and_enqueues_without_waiting_for_queue(self):
+        frame=SOURCE[SOURCE.index('void broadcast_frame('):SOURCE.index('void broadcast_wait_transfers()')]
+        self.assertNotIn('vkQueueWaitIdle',frame)
+        self.assertNotIn('vkWaitForFences',frame)
+        self.assertLess(frame.index('available_transfer()'),frame.index('funnel_stream_dequeue'))
+        self.assertLess(frame.index('busy_destination(dest)'),frame.index('funnel_buffer_get_vk_semaphores'))
+        self.assertLess(frame.index('vkQueueSubmit(queue,1,&submit,fence)'),frame.index('vkQueueSubmit(queue,0,nullptr,slot->completed)'))
+        self.assertLess(frame.index('vkQueueSubmit(queue,0,nullptr,slot->completed)'),frame.index('funnel_stream_enqueue'))
     def test_diagnostics(self):
         self.assertIn('source %ux%u -> content %ux%u -> stream %ux%u',SOURCE)
         self.assertIn('UPSCALING:',SOURCE)

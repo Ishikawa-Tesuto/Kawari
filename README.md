@@ -93,7 +93,7 @@ Kawari opens the studio by default. Use **Settings → General → Hide to tray*
 
 When streaming a game, enable **Settings → General → Pause unfocused preview** to suspend window rendering while the game has focus. PipeWire output continues and the preview resumes when Kawari regains focus. With an Unlimited render limit, the background renderer paces itself at the active broadcast FPS. For a one-launch override, use `--pause-unfocused-preview` or `--keep-unfocused-preview`.
 
-Add `--stats` to compare average and peak frame times for swapchain acquisition, model rendering, items, PipeWire transfer, and the preview. The `[perf-broadcast]` line reports p50, p95, p99, and maximum intervals between frames accepted by the PipeWire exporter. The adjacent `[broadcast]` line counts queued frames, missing buffers, and drops.
+Add `--stats` to compare average and peak frame times for swapchain acquisition, model rendering, items, PipeWire transfer, and the preview. The `[perf-broadcast]` line reports p50, p95, p99, and maximum intervals between frames accepted by the PipeWire exporter. The adjacent `[broadcast]` line counts queued frames, missing buffers, drops, and frames skipped while earlier GPU transfers were still in flight.
 
 ## Integrations
 
